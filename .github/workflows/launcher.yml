@@ -1,0 +1,39 @@
+name: Lanceur
+on:
+  push:
+    branches: [main]
+    paths: ['launcher/**', '.github/workflows/launcher.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler
+        shell: cmd
+        run: launcher\build.bat
+      - name: Essai du serveur local
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force launcher\bin\app | Out-Null
+          Copy-Item -Recurse -Force app\* launcher\bin\app\
+          $p = Start-Process -FilePath launcher\bin\Praxis.exe -ArgumentList '--no-open' -PassThru
+          Start-Sleep -Seconds 12
+          $v = Invoke-RestMethod http://127.0.0.1:47810/__praxis/version
+          $page = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:47810/
+          $bad = try { (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:47810/..%5C..%5Cpraxis.log).StatusCode } catch { $_.Exception.Response.StatusCode.value__ }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "installed=$($v.installed) page=$($page.StatusCode) bytes=$($page.Content.Length) outside=$bad"
+          if (-not $v.installed -or $page.StatusCode -ne 200 -or $page.Content.Length -lt 100000 -or $bad -eq 200) { exit 1 }
+      - name: Publier
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = (Select-String -Path launcher\Praxis.cs -Pattern 'LauncherVersion = "([0-9.]+)"').Matches[0].Groups[1].Value
+          $tag = "launcher-v$v"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) { gh release upload $tag launcher\bin\Praxis.exe --clobber }
+          else { gh release create $tag launcher\bin\Praxis.exe --title "Praxis $v" --notes "Télécharge Praxis.exe, range-le dans un dossier à toi (par exemple Documents\Praxis) et lance-le. Il télécharge l'application et la tient à jour tout seul." }
