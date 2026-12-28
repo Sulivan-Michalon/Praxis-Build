@@ -346,6 +346,28 @@ namespace Praxis
             return "{\"demos\":[" + string.Join(",", parts.ToArray()) + "],\"game\":" + Str(game) + "}";
         }
 
+        const int NetconPort = 2121;
+
+        /// Envoie une ligne à la console réseau de CS2 (lancé avec -netconport). Renvoie "" si c'est parti, sinon la raison.
+        static string Netcon(string line)
+        {
+            try
+            {
+                using (var c = new System.Net.Sockets.TcpClient())
+                {
+                    IAsyncResult r = c.BeginConnect("127.0.0.1", NetconPort, null, null);
+                    if (!r.AsyncWaitHandle.WaitOne(1200)) return "le port " + NetconPort + " ne répond pas";
+                    c.EndConnect(r);
+                    byte[] b = Encoding.ASCII.GetBytes(line + "\n");
+                    var st = c.GetStream();
+                    st.Write(b, 0, b.Length); st.Flush();
+                    System.Threading.Thread.Sleep(300);
+                    return "";
+                }
+            }
+            catch (Exception) { return "le port " + NetconPort + " est fermé"; }
+        }
+
         /// Lance CS2 sur une carte, par Steam. Seules deux formes sont acceptées : +map nom, +map_workshop numéro.
         static string Run(Dictionary<string, string> q)
         {
@@ -364,22 +386,46 @@ namespace Praxis
             {
                 bool running = false;
                 try { running = Process.GetProcessesByName("cs2").Length > 0; } catch { }
-                // La voie classique d'abord : steam.exe -applaunch 730 suivi des commandes. Sinon l'adresse steam://, où les « + » restent tels quels.
-                // On envoie même si CS2 est ouvert : Steam ne transmet pas toujours, mais c'est le seul moyen d'essayer sans clavier.
+                string via = Get(q, "via"); // "" (au mieux), url, exe, netcon, boot
+                string line = args.Substring(1).Replace(" +", "; ");
                 string steam = SteamDir();
                 string exe = steam == "" ? "" : Path.Combine(steam, "steam.exe");
-                string how;
-                if (exe != "" && File.Exists(exe))
+                bool hasExe = exe != "" && File.Exists(exe);
+                string how; string note = "";
+                if (via == "boot")
                 {
-                    Process.Start(new ProcessStartInfo(exe, "-applaunch 730 " + args) { UseShellExecute = false });
-                    how = "steam.exe -applaunch 730";
+                    // redémarrer le jeu avec sa console réseau ouverte : seulement quand il est fermé
+                    if (running) return "{\"ok\":false,\"running\":true,\"how\":\"boot\",\"command\":" + Str(line) + "}";
+                    if (!hasExe) return Err("steam.exe introuvable");
+                    Process.Start(new ProcessStartInfo(exe, "-applaunch 730 -netconport " + NetconPort + " " + args) { UseShellExecute = false });
+                    how = "steam.exe -applaunch 730 -netconport " + NetconPort;
                 }
                 else
                 {
-                    Process.Start(new ProcessStartInfo("steam://run/730//" + Uri.EscapeDataString(args).Replace("%2B", "+") + "/") { UseShellExecute = true });
-                    how = "steam://run/730";
+                    // jeu ouvert : sa console réseau si elle répond, sinon l'adresse steam://, la voie que Steam prévoit pour un jeu déjà lancé.
+                    // jeu fermé : steam.exe -applaunch, sinon l'adresse.
+                    string sent = (via == "netcon" || (via == "" && running)) ? Netcon(line) : "non essayée";
+                    if (sent == "") how = "console réseau, port " + NetconPort;
+                    else if (via == "netcon") return "{\"ok\":false,\"running\":" + (running ? "true" : "false") + ",\"how\":\"netcon\",\"note\":" + Str(sent) + ",\"command\":" + Str(line) + "}";
+                    else
+                    {
+                        if (via == "" && running) note = "console réseau : " + sent;
+                        bool useExe = via == "exe" || (via == "" && !running && hasExe);
+                        if (useExe && !hasExe) return Err("steam.exe introuvable");
+                        if (useExe)
+                        {
+                            Process.Start(new ProcessStartInfo(exe, "-applaunch 730 " + args) { UseShellExecute = false });
+                            how = "steam.exe -applaunch 730";
+                        }
+                        else
+                        {
+                            // les « + » restent tels quels : ce sont eux que le jeu lit comme des commandes
+                            Process.Start(new ProcessStartInfo("steam://run/730//" + Uri.EscapeDataString(args).Replace("%2B", "+") + "/") { UseShellExecute = true });
+                            how = "steam://run/730";
+                        }
+                    }
                 }
-                return "{\"ok\":true,\"running\":" + (running ? "true" : "false") + ",\"how\":" + Str(how) + ",\"command\":" + Str(args.Substring(1)) + "}";
+                return "{\"ok\":true,\"running\":" + (running ? "true" : "false") + ",\"how\":" + Str(how) + ",\"note\":" + Str(note) + ",\"command\":" + Str(line) + "}";
             }
             catch (Exception e) { return Err(e.Message); }
         }
