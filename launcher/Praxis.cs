@@ -1,6 +1,7 @@
 // Praxis - le lanceur. Il va chercher la dernière version de l'application dans le dépôt PUBLIC
 // des versions (aucune clé, aucun jeton), l'installe à côté de lui, la sert sur cette machine
-// seulement (127.0.0.1) et l'ouvre dans une fenêtre d'application Edge ou Chrome.
+// seulement (127.0.0.1) et l'affiche dans SA fenêtre (moteur WebView2, livré avec Windows 10 et 11).
+// Si ce moteur manque, il se rabat sur une fenêtre d'application Edge ou Chrome.
 // Tant que la fenêtre est ouverte il revérifie toutes les 30 minutes ; l'application peut aussi
 // lui demander une mise à jour tout de suite (bouton « Mettre à jour maintenant »).
 // Hors ligne, il ouvre la version déjà installée.
@@ -18,12 +19,16 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using System.Drawing;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Praxis
 {
     public static class Program
     {
-        public const string LauncherVersion = "1.0.0";
+        public const string LauncherVersion = "1.1.0"; // 1.1.0 : vraie fenêtre Praxis (WebView2) au lieu d'une fenêtre de navigateur, le lanceur se met à jour lui-même
         public const string Owner = "Sulivan-Michalon";
         public const string Repo = "Praxis-Build";
         public const string Branch = "main";
@@ -200,42 +205,131 @@ namespace Praxis
             return null;
         }
 
-        [STAThread]
-        public static int Main(string[] args)
+        // ---------- le lanceur se remplace lui-même quand une version plus récente est publiée ----------
+
+        static bool Newer(string a, string b)
         {
-            bool noOpen = Array.IndexOf(args, "--no-open") >= 0;
-            try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; } catch { } // TLS 1.2
-            string url = "http://127.0.0.1:" + Port + "/";
-            TcpListener server = null;
-            try { server = new TcpListener(IPAddress.Loopback, Port); server.Start(); }
-            catch { server = null; } // déjà ouvert : on affiche seulement la fenêtre de l'application en cours
-            if (server != null)
+            Version va, vb;
+            return Version.TryParse(a, out va) && Version.TryParse(b, out vb) && va > vb;
+        }
+
+        static bool SelfUpdate(string[] args)
+        {
+            try
             {
-                Update();
-                if (!File.Exists(Path.Combine(AppDir, "index.html")))
-                {
-                    MessageBox.Show("Praxis n'a pas pu télécharger l'application.\n\n" + (lastError.Length > 0 ? lastError + "\n\n" : "") + "Vérifie ta connexion Internet, puis relance Praxis.", "Praxis", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return 1;
-                }
-                new Thread(delegate() { Serve(server); }) { IsBackground = true }.Start();
-                new Thread(delegate() { while (true) { Thread.Sleep(30 * 60 * 1000); Update(); } }) { IsBackground = true }.Start();
+                string published;
+                using (var web = Web())
+                    published = web.DownloadString(string.Format("https://raw.githubusercontent.com/{0}/{1}/{2}/launcher/version.txt?t={3}", Owner, Repo, Branch, DateTime.UtcNow.Ticks)).Trim();
+                if (!Newer(published, LauncherVersion)) return false;
+                string exe = Application.ExecutablePath;
+                string fresh = exe + ".new", old = exe + ".old";
+                using (var web = Web())
+                    web.DownloadFile(string.Format("https://github.com/{0}/{1}/releases/download/launcher-v{2}/Praxis.exe", Owner, Repo, published), fresh);
+                if (new FileInfo(fresh).Length < 8000) throw new Exception("lanceur téléchargé incomplet");
+                if (File.Exists(old)) File.Delete(old);
+                File.Move(exe, old);
+                File.Move(fresh, exe);
+                Log("lanceur mis à jour : " + LauncherVersion + " -> " + published);
+                Process.Start(new ProcessStartInfo(exe, "--restarted " + string.Join(" ", args)) { UseShellExecute = false, WorkingDirectory = Root });
+                return true;
             }
-            if (noOpen) { Thread.Sleep(Timeout.Infinite); return 0; }
+            catch (Exception e) { Log("mise à jour du lanceur impossible : " + e.Message); return false; }
+        }
+
+        // ---------- le moteur d'affichage, rangé dans l'exe ----------
+
+        static string LibDir { get { return Path.Combine(DataDir, "lib-" + LauncherVersion); } }
+
+        static void ExtractLibs()
+        {
+            Directory.CreateDirectory(LibDir);
+            Assembly me = Assembly.GetExecutingAssembly();
+            foreach (string name in me.GetManifestResourceNames())
+            {
+                if (!name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) continue;
+                string to = Path.Combine(LibDir, name);
+                using (Stream src = me.GetManifestResourceStream(name))
+                {
+                    if (File.Exists(to) && new FileInfo(to).Length == src.Length) continue;
+                    using (FileStream dst = File.Create(to)) src.CopyTo(dst);
+                }
+            }
+        }
+
+        static Assembly Resolve(object sender, ResolveEventArgs e)
+        {
+            string file = Path.Combine(LibDir, new AssemblyName(e.Name).Name + ".dll");
+            return File.Exists(file) ? Assembly.LoadFrom(file) : null;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static bool RunWindow(string url, string shot)
+        {
+            Application.EnableVisualStyles();
+            var form = new PraxisWindow(url, Path.Combine(DataDir, "fenetre"), LibDir, shot);
+            Application.Run(form);
+            if (form.Failure != null) Log("fenêtre Praxis impossible : " + form.Failure);
+            return form.Failure == null;
+        }
+
+        static void RunBrowser(string url, bool owner)
+        {
             string browser = Browser();
             if (browser == null)
             {
                 try { Process.Start(url); } catch { }
-                if (server != null) MessageBox.Show("Praxis est ouvert dans ton navigateur.\n\nLaisse cette fenêtre ouverte tant que tu t'en sers, puis clique OK pour fermer Praxis.", "Praxis", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (owner) MessageBox.Show("Praxis est ouvert dans ton navigateur.\n\nLaisse cette fenêtre ouverte tant que tu t'en sers, puis clique OK pour fermer Praxis.", "Praxis", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            var info = new ProcessStartInfo(browser, "--app=" + url + " --user-data-dir=\"" + Path.Combine(DataDir, "profil") + "\" --no-first-run --no-default-browser-check --window-size=1500,950") { UseShellExecute = false };
+            try { using (Process p = Process.Start(info)) { if (owner && p != null) p.WaitForExit(); } }
+            catch (Exception e) { Log("fenêtre de secours impossible : " + e.Message); }
+        }
+
+        [STAThread]
+        public static int Main(string[] args)
+        {
+            bool noOpen = Array.IndexOf(args, "--no-open") >= 0;
+            bool restarted = Array.IndexOf(args, "--restarted") >= 0;
+            string shot = null;
+            for (int k = 0; k + 1 < args.Length; k++) if (args[k] == "--screenshot") shot = args[k + 1];
+            try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; } catch { } // TLS 1.2
+            Directory.CreateDirectory(DataDir);
+            string url = "http://127.0.0.1:" + Port + "/";
+            TcpListener server = null;
+            try { server = new TcpListener(IPAddress.Loopback, Port); server.Start(); }
+            catch { server = null; }
+            if (server == null)
+            {
+                MessageBox.Show("Praxis est déjà ouvert.", "Praxis", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return 0;
             }
-            Directory.CreateDirectory(DataDir);
-            var info = new ProcessStartInfo(browser, "--app=" + url + " --user-data-dir=\"" + Path.Combine(DataDir, "profil") + "\" --no-first-run --no-default-browser-check --window-size=1500,950") { UseShellExecute = false };
+            if (!restarted && !noOpen && shot == null)
+            {
+                server.Stop();
+                if (SelfUpdate(args)) return 0;
+                server = new TcpListener(IPAddress.Loopback, Port); server.Start();
+            }
+            try { string old = Application.ExecutablePath + ".old"; if (File.Exists(old)) File.Delete(old); } catch { }
+            Update();
+            if (!File.Exists(Path.Combine(AppDir, "index.html")))
+            {
+                MessageBox.Show("Praxis n'a pas pu télécharger l'application.\n\n" + (lastError.Length > 0 ? lastError + "\n\n" : "") + "Vérifie ta connexion Internet, puis relance Praxis.", "Praxis", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return 1;
+            }
+            new Thread(delegate() { Serve(server); }) { IsBackground = true }.Start();
+            new Thread(delegate() { while (true) { Thread.Sleep(30 * 60 * 1000); Update(); } }) { IsBackground = true }.Start();
+            if (noOpen) { Thread.Sleep(Timeout.Infinite); return 0; }
+            bool shown = false;
             try
             {
-                using (Process p = Process.Start(info)) { if (server != null && p != null) p.WaitForExit(); }
+                ExtractLibs();
+                AppDomain.CurrentDomain.AssemblyResolve += Resolve;
+                shown = RunWindow(url, shot);
             }
-            catch (Exception e) { Log("fenêtre impossible : " + e.Message); try { Process.Start(url); } catch { } if (server != null) MessageBox.Show("Praxis est ouvert dans ton navigateur. Clique OK pour le fermer.", "Praxis"); }
-            return 0;
+            catch (Exception e) { Log("fenêtre Praxis impossible : " + e.Message); }
+            if (!shown && shot == null) RunBrowser(url, true);
+            return shown ? 0 : 2;
         }
     }
 }

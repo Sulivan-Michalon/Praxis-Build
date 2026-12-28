@@ -12,8 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Compiler
-        shell: cmd
-        run: launcher\build.bat
+        shell: pwsh
+        run: launcher\build.ps1
       - name: Essai du serveur local
         shell: pwsh
         run: |
@@ -27,6 +27,22 @@ jobs:
           Stop-Process -Id $p.Id -Force
           Write-Host "installed=$($v.installed) page=$($page.StatusCode) bytes=$($page.Content.Length) outside=$bad"
           if (-not $v.installed -or $page.StatusCode -ne 200 -or $page.Content.Length -lt 100000 -or $bad -eq 200) { exit 1 }
+      - name: Essai de la fenêtre
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath launcher\bin\Praxis.exe -ArgumentList '--screenshot', "$PWD\fenetre.png" -PassThru
+          if (-not $p.WaitForExit(90000)) { Stop-Process -Id $p.Id -Force; Write-Host 'la fenêtre ne s est pas refermée'; exit 1 }
+          Write-Host "code de sortie : $($p.ExitCode)"
+          if (Test-Path launcher\bin\praxis.log) { Get-Content launcher\bin\praxis.log }
+          if ($p.ExitCode -ne 0 -or -not (Test-Path fenetre.png)) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fenetre
+          path: |
+            fenetre.png
+            launcher/bin/praxis.log
+          if-no-files-found: ignore
       - name: Publier
         shell: pwsh
         env:
