@@ -351,13 +351,21 @@ namespace Praxis
         {
             string args;
             if (WorkshopRe.IsMatch(Get(q, "workshop"))) args = "+map_workshop " + Get(q, "workshop");
-            else if (MapRe.IsMatch(Get(q, "map"))) args = "+map " + Get(q, "map");
+            else if (MapRe.IsMatch(Get(q, "map")))
+            {
+                // mode de jeu hors ligne avec bots : mêmes valeurs que le menu Entraînement du jeu
+                string mode = Get(q, "mode");
+                string pre = mode == "casual" ? "+game_type 0 +game_mode 0 " : mode == "competitive" ? "+game_type 0 +game_mode 1 " : mode == "deathmatch" ? "+game_type 1 +game_mode 2 " : mode == "" ? "" : null;
+                if (pre == null) return Err("mode refusé");
+                args = pre + "+map " + Get(q, "map");
+            }
             else return Err("carte refusée");
             try
             {
                 bool running = Process.GetProcessesByName("cs2").Length > 0;
                 if (running) return "{\"ok\":false,\"running\":true,\"command\":" + Str(args.Substring(1)) + "}";
-                Process.Start(new ProcessStartInfo("steam://run/730//" + Uri.EscapeDataString(args) + "/") { UseShellExecute = true });
+                // les « + » restent tels quels : ce sont eux que le jeu lit comme des commandes
+                Process.Start(new ProcessStartInfo("steam://run/730//" + Uri.EscapeDataString(args).Replace("%2B", "+") + "/") { UseShellExecute = true });
                 return "{\"ok\":true,\"running\":false,\"command\":" + Str(args.Substring(1)) + "}";
             }
             catch (Exception e) { return Err(e.Message); }
