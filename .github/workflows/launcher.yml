@@ -24,9 +24,31 @@ jobs:
           $v = Invoke-RestMethod http://127.0.0.1:47810/__praxis/version
           $page = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:47810/
           $bad = try { (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:47810/..%5C..%5Cpraxis.log).StatusCode } catch { $_.Exception.Response.StatusCode.value__ }
+          # compte et dossier du jeu : refusés sans l'en-tête de l'application ou depuis une autre origine, la clé ne ressort jamais
+          $h = @{ 'X-Praxis' = '1' }
+          $u = 'http://127.0.0.1:47810/__praxis'
+          $noHeader = try { (Invoke-WebRequest -UseBasicParsing "$u/account").StatusCode } catch { $_.Exception.Response.StatusCode.value__ }
+          $foreign = try { (Invoke-WebRequest -UseBasicParsing "$u/account" -Headers @{ 'X-Praxis' = '1'; 'Origin' = 'https://example.com' }).StatusCode } catch { $_.Exception.Response.StatusCode.value__ }
+          $a0 = Invoke-RestMethod "$u/account" -Headers $h
+          $badKey = Invoke-RestMethod "$u/account" -Method Post -Headers $h -Body 'key=pas-une-cle'
+          $lt = Invoke-RestMethod "$u/leetify?what=profile" -Headers $h
+          $a1 = Invoke-RestMethod "$u/account" -Method Post -Headers $h -Body 'steam=76561198000000001&key=00000000-0000-4000-8000-000000000000'
+          $a2raw = (Invoke-WebRequest -UseBasicParsing "$u/account" -Headers $h).Content
+          $file = Join-Path $env:LOCALAPPDATA 'Praxis\compte.bin'
+          $leak = (Test-Path $file) -and ([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($file)) -match '00000000-0000-4000')
+          $g = Invoke-RestMethod "$u/game" -Headers $h
+          $cfg = Invoke-RestMethod "$u/game/config" -Headers $h
+          $dm = Invoke-RestMethod "$u/game/demos" -Headers $h
+          $wr = Invoke-RestMethod "$u/game/cfg?name=autoexec" -Method Post -Headers $h -Body 'echo test'
+          $run = Invoke-RestMethod "$u/game/run?map=de_mirage;quit" -Method Post -Headers $h
+          $a3 = Invoke-RestMethod "$u/account" -Method Post -Headers $h -Body 'key='
           Stop-Process -Id $p.Id -Force
           Write-Host "installed=$($v.installed) page=$($page.StatusCode) bytes=$($page.Content.Length) outside=$bad"
+          Write-Host "sans en-tete=$noHeader autre origine=$foreign depart=$($a0 | ConvertTo-Json -Compress) mauvaise cle=$($badKey.error) apres=$a2raw fuite=$leak"
+          Write-Host "leetify=$($lt | ConvertTo-Json -Compress -Depth 3) jeu=$($g | ConvertTo-Json -Compress) fichiers=$($cfg.files.Count) demos=$($dm.demos.Count) ecriture=$($wr.error) lancement=$($run.error) cle retiree=$($a3.key)"
           if (-not $v.installed -or $page.StatusCode -ne 200 -or $page.Content.Length -lt 100000 -or $bad -eq 200) { exit 1 }
+          if ($noHeader -ne 403 -or $foreign -ne 403 -or $a0.key -ne $false -or -not $badKey.error -or $a1.steam -ne '76561198000000001' -or $a1.key -ne $true) { exit 1 }
+          if ($a2raw -match '00000000-0000-4000' -or $leak -or -not $lt.error -or $null -eq $g.game -or $null -eq $cfg.files -or -not $wr.error -or -not $run.error -or $a3.key -ne $false) { exit 1 }
       - name: Essai de la fenêtre
         shell: pwsh
         run: |

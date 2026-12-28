@@ -28,7 +28,7 @@ namespace Praxis
 {
     public static class Program
     {
-        public const string LauncherVersion = "1.1.0"; // 1.1.0 : vraie fenêtre Praxis (WebView2) au lieu d'une fenêtre de navigateur, le lanceur se met à jour lui-même
+        public const string LauncherVersion = "1.2.0"; // 1.2.0 : compte (Leetify, FACEIT) et dossier du jeu, voir Api.cs. 1.1.0 : vraie fenêtre Praxis (WebView2), le lanceur se met à jour lui-même
         public const string Owner = "Sulivan-Michalon";
         public const string Repo = "Praxis-Build";
         public const string Branch = "main";
@@ -36,7 +36,7 @@ namespace Praxis
 
         static string Root { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         static string AppDir { get { return Path.Combine(Root, "app"); } }
-        static string DataDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Praxis"); } }
+        internal static string DataDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Praxis"); } }
         static string LogFile { get { return Path.Combine(Root, "praxis.log"); } }
         static readonly object Gate = new object();
         static string lastCheck = "";
@@ -155,6 +155,30 @@ namespace Praxis
             string path = Uri.UnescapeDataString(first[1].Split('?')[0]);
             if (first[0] != "GET" && first[0] != "POST") { Send(stream, "405 Method Not Allowed", "text/plain; charset=utf-8", new byte[0]); return; }
             if (path == "/__praxis/version") { Send(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(State(false))); return; }
+            if (path.StartsWith("/__praxis/") && path != "/__praxis/update")
+            {
+                // Le compte et le dossier du jeu : réservés à l'application elle-même. Une page d'un autre site ne peut ni poser
+                // l'en-tête X-Praxis sans autorisation préalable (que le lanceur ne donne jamais), ni venir d'une autre origine.
+                string origin = Header(lines, "Origin");
+                bool same = origin == "" || origin == "http://127.0.0.1:" + Port || origin == "http://localhost:" + Port;
+                if (!same || Header(lines, "X-Praxis") != "1") { Send(stream, "403 Forbidden", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("refusé")); return; }
+                int length; int.TryParse(Header(lines, "Content-Length"), out length);
+                if (length > 262144) { Send(stream, "413 Payload Too Large", "text/plain; charset=utf-8", new byte[0]); return; }
+                string payload = "";
+                if (first[0] == "POST" && length > 0)
+                {
+                    var buf = new byte[length]; int got = 0;
+                    while (got < length) { int n = stream.Read(buf, got, length - got); if (n <= 0) break; got += n; }
+                    payload = Encoding.UTF8.GetString(buf, 0, got);
+                }
+                int mark = first[1].IndexOf('?');
+                string answer;
+                try { answer = Api.Handle(first[0], path, Api.Form(mark < 0 ? "" : first[1].Substring(mark + 1)), payload); }
+                catch (Exception e) { Log("api " + path + " : " + e.Message); answer = "{\"error\":\"erreur du lanceur\"}"; }
+                if (answer == null) { Send(stream, "404 Not Found", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("introuvable")); return; }
+                Send(stream, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(answer));
+                return;
+            }
             if (path == "/__praxis/update")
             {
                 if (first[0] != "POST") { Send(stream, "405 Method Not Allowed", "text/plain; charset=utf-8", new byte[0]); return; }
@@ -173,6 +197,12 @@ namespace Praxis
             byte[] body;
             lock (Gate) body = File.ReadAllBytes(file);
             Send(stream, "200 OK", type, body);
+        }
+
+        static string Header(string[] lines, string name)
+        {
+            foreach (string l in lines) if (l.StartsWith(name + ":", StringComparison.OrdinalIgnoreCase)) return l.Substring(name.Length + 1).Trim();
+            return "";
         }
 
         static string Json(string s) { return "\"" + (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " ") + "\""; }

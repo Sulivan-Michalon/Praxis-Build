@@ -19,9 +19,9 @@ $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 New-Item -ItemType Directory -Force bin | Out-Null
 $icon = @(); if (Test-Path icon.ico) { $icon = @('/win32icon:icon.ico') }
 & "$fw\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ @icon /out:"bin\Praxis.exe" `
-  /r:"$fw\System.IO.Compression.dll" /r:"$fw\System.IO.Compression.FileSystem.dll" /r:System.Windows.Forms.dll /r:System.Drawing.dll `
+  /r:"$fw\System.IO.Compression.dll" /r:"$fw\System.IO.Compression.FileSystem.dll" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll `
   /r:"$($core.FullName)" /r:"$($forms.FullName)" `
   /resource:"$($core.FullName),Microsoft.Web.WebView2.Core.dll" /resource:"$($forms.FullName),Microsoft.Web.WebView2.WinForms.dll" /resource:"$($loader.FullName),WebView2Loader.dll" `
-  Praxis.cs Window.cs
+  Praxis.cs Window.cs Api.cs
 if ($LASTEXITCODE -ne 0) { throw 'compilation refusée' }
 Write-Host "Praxis.exe : $((Get-Item bin\Praxis.exe).Length) octets"
