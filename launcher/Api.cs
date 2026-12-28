@@ -362,11 +362,24 @@ namespace Praxis
             else return Err("carte refusée");
             try
             {
-                bool running = Process.GetProcessesByName("cs2").Length > 0;
-                if (running) return "{\"ok\":false,\"running\":true,\"command\":" + Str(args.Substring(1)) + "}";
-                // les « + » restent tels quels : ce sont eux que le jeu lit comme des commandes
-                Process.Start(new ProcessStartInfo("steam://run/730//" + Uri.EscapeDataString(args).Replace("%2B", "+") + "/") { UseShellExecute = true });
-                return "{\"ok\":true,\"running\":false,\"command\":" + Str(args.Substring(1)) + "}";
+                bool running = false;
+                try { running = Process.GetProcessesByName("cs2").Length > 0; } catch { }
+                // La voie classique d'abord : steam.exe -applaunch 730 suivi des commandes. Sinon l'adresse steam://, où les « + » restent tels quels.
+                // On envoie même si CS2 est ouvert : Steam ne transmet pas toujours, mais c'est le seul moyen d'essayer sans clavier.
+                string steam = SteamDir();
+                string exe = steam == "" ? "" : Path.Combine(steam, "steam.exe");
+                string how;
+                if (exe != "" && File.Exists(exe))
+                {
+                    Process.Start(new ProcessStartInfo(exe, "-applaunch 730 " + args) { UseShellExecute = false });
+                    how = "steam.exe -applaunch 730";
+                }
+                else
+                {
+                    Process.Start(new ProcessStartInfo("steam://run/730//" + Uri.EscapeDataString(args).Replace("%2B", "+") + "/") { UseShellExecute = true });
+                    how = "steam://run/730";
+                }
+                return "{\"ok\":true,\"running\":" + (running ? "true" : "false") + ",\"how\":" + Str(how) + ",\"command\":" + Str(args.Substring(1)) + "}";
             }
             catch (Exception e) { return Err(e.Message); }
         }

@@ -28,7 +28,7 @@ namespace Praxis
 {
     public static class Program
     {
-        public const string LauncherVersion = "1.2.2"; // 1.2.2 : lancer une carte dans un mode de jeu (occasionnel, compétitif, match à mort). 1.2.1 : icône du logo de l'auteur. 1.2.0 : compte (Leetify, FACEIT) et dossier du jeu, voir Api.cs. 1.1.0 : vraie fenêtre Praxis (WebView2), le lanceur se met à jour lui-même
+        public const string LauncherVersion = "1.2.3"; // 1.2.3 : lancement par steam.exe -applaunch, tenté même si CS2 est ouvert. 1.2.2 : lancer une carte dans un mode de jeu (occasionnel, compétitif, match à mort). 1.2.1 : icône du logo de l'auteur. 1.2.0 : compte (Leetify, FACEIT) et dossier du jeu, voir Api.cs. 1.1.0 : vraie fenêtre Praxis (WebView2), le lanceur se met à jour lui-même
         public const string Owner = "Sulivan-Michalon";
         public const string Repo = "Praxis-Build";
         public const string Branch = "main";
